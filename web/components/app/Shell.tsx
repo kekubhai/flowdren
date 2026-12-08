@@ -10,16 +10,17 @@ import { short } from "../../lib/format";
 import { useTreasury } from "./treasury";
 import { TxTray } from "./tx";
 import { Addr } from "./ui";
+import { BrandLogo } from "../BrandLogo";
 
 const NAV = [
-  ["Overview", "/app"],
-  ["Treasury", "/app/treasury"],
-  ["Prediction Markets", "/app/markets"],
-  ["Trade Proposals", "/app/proposals"],
-  ["Approvals", "/app/approvals"],
-  ["Portfolio", "/app/portfolio"],
-  ["Activity", "/app/activity"],
-  ["Settings", "/app/settings"],
+  ["01", "Overview", "/app"],
+  ["02", "Treasury", "/app/treasury"],
+  ["03", "Prediction Markets", "/app/markets"],
+  ["04", "Trade Proposals", "/app/proposals"],
+  ["05", "Approvals", "/app/approvals"],
+  ["06", "Portfolio", "/app/portfolio"],
+  ["07", "Activity", "/app/activity"],
+  ["08", "Settings", "/app/settings"],
 ] as const;
 
 function TreasurySelector() {
@@ -37,7 +38,14 @@ function TreasurySelector() {
     <div className="selector">
       <label htmlFor="vault-input">Treasury</label>
       <div className="selector-row">
-        <input id="vault-input" className="mono" value={text} placeholder="Vault address" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && apply()} />
+        <input
+          id="vault-input"
+          className="mono"
+          value={text}
+          placeholder="Vault address"
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && apply()}
+        />
         <button onClick={apply}>Load</button>
       </div>
       {memberVaults.length > 0 && (
@@ -62,11 +70,14 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="shell">
       <aside className="side">
-        <Link href="/" className="brand">flowdren</Link>
-        <nav>
-          {NAV.map(([label, href]) => (
+        <div className="brand-wrap">
+          <BrandLogo href="/" subtitle="APP" compact />
+        </div>
+        <nav aria-label="Treasury navigation">
+          {NAV.map(([idx, label, href]) => (
             <Link key={href} href={href} className={path === href ? "on" : ""}>
-              {label}
+              <span className="nav-idx">{idx}.</span>
+              <span>{label}</span>
             </Link>
           ))}
         </nav>
@@ -79,8 +90,8 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       <div className="main">
         <header className="top">
           <span className={`net ${networkOk === false ? "bad" : ""}`}>
-            <i /> {CLUSTER === "mainnet-beta" ? "Mainnet" : CLUSTER === "devnet" ? "Devnet" : "Localnet"}
-            {networkOk === false && " · RPC mismatch"}
+            <i /> {CLUSTER === "mainnet-beta" ? "MAINNET" : CLUSTER === "devnet" ? "DEVNET" : "LOCALNET"}
+            {networkOk === false && " · RPC MISMATCH"}
           </span>
           {publicKey && (
             <span className="role">

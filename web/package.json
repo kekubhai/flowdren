@@ -1,3 +1,6 @@
+
+{"name":"flowdren-web","version":"0.1.0","private":true,"scripts":{"dev":"next dev","build":"next build","start":"next start","typecheck":"tsc --noEmit"},"dependencies":{"@coral-xyz/anchor":"^0.31.1","@pm-amm/sdk":"^0.2.0","@solana/spl-token":"^0.4.15","@solana/wallet-adapter-base":"^0.9.28","@solana/wallet-adapter-react":"^0.15.40","@solana/wallet-adapter-react-ui":"^0.9.40","@solana/web3.js":"^1.99.0","bs58":"^6.0.0","lucide-react":"^1.89.0","next":"^16.0.0","react":"^19.2.0","react-dom":"^19.2.0"},"devDependencies":{"@types/node":"^24.0.0","@types/react":"^19.2.0","@types/react-dom":"^19.2.0","autoprefixer":"^10.7.1","postcss":"^8.5.34","tailwindcss":"^3.4.19","typescript":"^5.9.0"}}
+=======
 {
   "name": "flowdren-web",
   "version": "0.1.0",
