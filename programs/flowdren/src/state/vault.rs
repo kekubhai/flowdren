@@ -2,6 +2,7 @@ use anchor_lang::prelude::*;
 
 use crate::constants::MAX_APPROVERS;
 use crate::errors::FlowdrenError;
+use crate::state::ConfigChange;
 
 /// Treasury vault. PDA seeds: ["vault", authority].
 ///
@@ -45,9 +46,10 @@ pub struct Vault {
     pub approvers: [Pubkey; MAX_APPROVERS],
     pub approver_count: u8,
     pub approval_threshold: u8,
-    /// Largest amount the authority may move without approvals
-    /// (single payouts and stream budgets). Only meaningful when
-    /// `approval_threshold > 0`.
+    /// The authority's remaining unilateral budget: USDC it may still move
+    /// without approvals (payouts and stream budgets), consumed as it is
+    /// used. Only meaningful when `approval_threshold > 0`; raising it then
+    /// requires an approved config proposal.
     pub payout_threshold: u64,
     /// Per-trade USDC cap for buy proposals.
     pub max_trade_amount: u64,
@@ -124,5 +126,81 @@ impl Vault {
 
     pub fn bump_config(&mut self) {
         self.config_version = self.config_version.wrapping_add(1);
+    }
+
+    /// Governance is active once a threshold of at least one approval is set.
+    /// Before that the vault is in single-admin (bootstrap) mode.
+    pub fn is_governed(&self) -> bool {
+        self.approval_threshold > 0
+    }
+
+    /// Spends the authority's unilateral budget. `payout_threshold` is a
+    /// budget, not a per-payout cap: otherwise any nonzero limit could be
+    /// drained by repeating payouts just under it. Only consumed while
+    /// governance is active; callers check `needs_approval` first.
+    pub fn consume_unilateral(&mut self, amount: u64) -> Result<()> {
+        if self.is_governed() {
+            self.payout_threshold = self
+                .payout_threshold
+                .checked_sub(amount)
+                .ok_or(FlowdrenError::ExceedsUnilateralLimit)?;
+        }
+        Ok(())
+    }
+
+    /// True when the authority may apply `change` alone: always in bootstrap
+    /// mode; once governed, only changes that tighten control.
+    pub fn is_unilateral(&self, change: &ConfigChange) -> bool {
+        if !self.is_governed() {
+            return true;
+        }
+        match *change {
+            ConfigChange::AddApprover(_) | ConfigChange::RemoveApprover(_) => false,
+            ConfigChange::SetApprovalThreshold(t) => t > self.approval_threshold,
+            ConfigChange::SetPayoutThreshold(v) => v <= self.payout_threshold,
+            ConfigChange::SetMaxTradeAmount(v) => v <= self.max_trade_amount,
+        }
+    }
+
+    /// Applies a configuration change after validating it. The single code
+    /// path for both the authority's direct instructions and executed
+    /// config proposals.
+    pub fn apply(&mut self, change: &ConfigChange) -> Result<()> {
+        match *change {
+            ConfigChange::AddApprover(k) => {
+                require!((self.approver_count as usize) < MAX_APPROVERS, FlowdrenError::MaxApproversReached);
+                require!(self.is_approver(&k).is_none(), FlowdrenError::AlreadyAnApprover);
+                require!(k != Pubkey::default(), FlowdrenError::NotAnApprover);
+                let idx = self.approver_count as usize;
+                self.approvers[idx] = k;
+                self.approver_count += 1;
+                self.bump_config();
+            }
+            ConfigChange::RemoveApprover(k) => {
+                let idx = self.is_approver(&k).ok_or(FlowdrenError::NotAnApprover)?;
+                let count = self.approver_count as usize;
+                // The threshold must remain satisfiable: lower it first if needed.
+                require!((self.approval_threshold as usize) < count, FlowdrenError::ThresholdTooHigh);
+                for i in idx..count - 1 {
+                    self.approvers[i] = self.approvers[i + 1];
+                }
+                self.approvers[count - 1] = Pubkey::default();
+                self.approver_count -= 1;
+                self.bump_config();
+            }
+            ConfigChange::SetApprovalThreshold(t) => {
+                require!(t <= self.approver_count, FlowdrenError::ThresholdTooHigh);
+                self.approval_threshold = t;
+                self.bump_config();
+            }
+            ConfigChange::SetPayoutThreshold(v) => {
+                self.payout_threshold = v;
+            }
+            ConfigChange::SetMaxTradeAmount(v) => {
+                require!(v > 0, FlowdrenError::InvalidAmount);
+                self.max_trade_amount = v;
+            }
+        }
+        Ok(())
     }
 }

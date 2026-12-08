@@ -15,6 +15,7 @@ pub const VAULT_USDC_SEED: &[u8] = b"vault-usdc";
 pub const STREAM_SEED: &[u8] = b"stream";
 pub const PENDING_PAYOUT_SEED: &[u8] = b"pending-payout";
 pub const TRADE_SEED: &[u8] = b"trade";
+pub const CONFIG_SEED: &[u8] = b"config";
 pub const TRADE_VOTE_SEED: &[u8] = b"trade-vote";
 pub const POSITION_SEED: &[u8] = b"position";
 

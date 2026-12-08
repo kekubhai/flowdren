@@ -3,7 +3,8 @@
 //! Members propose YES/NO trades on PREDICT (pm-AMM) markets; approvers vote
 //! on-chain; once the threshold is met the program itself executes the trade
 //! by CPI, signing as the treasury PDA, so USDC and outcome tokens never
-//! leave treasury custody. See PREDICT_INTEGRATION_AUDIT.md.
+//! leave treasury custody. Once governance is active, loosening the
+//! configuration itself needs an approved config proposal.
 
 use anchor_lang::prelude::*;
 
@@ -15,8 +16,9 @@ pub mod integrations;
 pub mod state;
 
 use instructions::*;
+use state::ConfigChange;
 
-declare_id!("D83V15P2gLAH12ESvRav9oxceCBckPM6ThQMY8C1YQFr");
+declare_id!("Ftx1BTP2NUhUUH3FseXxZiGgAFwg7DBkkgBKJL9oYoiJ");
 
 #[program]
 pub mod flowdren {
@@ -46,6 +48,20 @@ pub mod flowdren {
     }
     pub fn report_accounting(ctx: Context<ReportAccounting>) -> Result<()> {
         instructions::vault_admin::handle_report_accounting(ctx)
+    }
+
+    // ── Governed configuration changes ──────────────────────────────────────
+    pub fn create_config_proposal(ctx: Context<CreateConfigProposal>, change: ConfigChange, ttl_seconds: i64) -> Result<()> {
+        instructions::config_governance::handle_create_config_proposal(ctx, change, ttl_seconds)
+    }
+    pub fn vote_config_proposal(ctx: Context<VoteConfig>, approve: bool) -> Result<()> {
+        instructions::config_governance::handle_vote_config_proposal(ctx, approve)
+    }
+    pub fn execute_config_proposal(ctx: Context<ExecuteConfig>) -> Result<()> {
+        instructions::config_governance::handle_execute_config_proposal(ctx)
+    }
+    pub fn close_config_proposal(ctx: Context<CloseConfig>) -> Result<()> {
+        instructions::config_governance::handle_close_config_proposal(ctx)
     }
 
     // ── Prediction-market governance ────────────────────────────────────────

@@ -4,7 +4,7 @@ use anchor_spl::token::{self, Mint, Token, TokenAccount, Transfer};
 use crate::constants::*;
 use crate::errors::FlowdrenError;
 use crate::events::*;
-use crate::state::Vault;
+use crate::state::{ConfigChange, Vault};
 
 // ─── initialize_vault ───────────────────────────────────────────────────────
 
@@ -135,7 +135,7 @@ pub struct ManageApprovers<'info> {
     pub vault: Account<'info, Vault>,
 }
 
-fn emit_config(vault: &Account<Vault>) {
+pub(crate) fn emit_config(vault: &Account<Vault>) {
     emit!(GovernanceConfigChanged {
         vault: vault.key(),
         approver_count: vault.approver_count,
@@ -144,74 +144,46 @@ fn emit_config(vault: &Account<Vault>) {
     });
 }
 
-pub fn handle_add_approver(ctx: Context<ManageApprovers>, new_approver: Pubkey) -> Result<()> {
-    let vault = &mut ctx.accounts.vault;
-    require!(
-        (vault.approver_count as usize) < MAX_APPROVERS,
-        FlowdrenError::MaxApproversReached
-    );
-    require!(
-        vault.is_approver(&new_approver).is_none(),
-        FlowdrenError::AlreadyAnApprover
-    );
-    require!(new_approver != Pubkey::default(), FlowdrenError::NotAnApprover);
-    let idx = vault.approver_count as usize;
-    vault.approvers[idx] = new_approver;
-    vault.approver_count += 1;
-    vault.bump_config();
-    emit_config(vault);
+/// The authority's direct path. Allowed for every change in bootstrap mode;
+/// once governance is active, only for changes that tighten control
+/// (raise the threshold, lower a limit). Everything else needs an approved
+/// config proposal (see config_governance.rs).
+fn apply_direct(vault: &mut Account<Vault>, change: ConfigChange) -> Result<()> {
+    require!(vault.is_unilateral(&change), FlowdrenError::GovernanceRequired);
+    vault.apply(&change)?;
+    emit_change(vault, &change);
     Ok(())
+}
+
+pub(crate) fn emit_change(vault: &Account<Vault>, change: &ConfigChange) {
+    match change {
+        ConfigChange::SetPayoutThreshold(_) | ConfigChange::SetMaxTradeAmount(_) => emit!(LimitsChanged {
+            vault: vault.key(),
+            payout_threshold: vault.payout_threshold,
+            max_trade_amount: vault.max_trade_amount,
+        }),
+        _ => emit_config(vault),
+    }
+}
+
+pub fn handle_add_approver(ctx: Context<ManageApprovers>, new_approver: Pubkey) -> Result<()> {
+    apply_direct(&mut ctx.accounts.vault, ConfigChange::AddApprover(new_approver))
 }
 
 pub fn handle_remove_approver(ctx: Context<ManageApprovers>, approver: Pubkey) -> Result<()> {
-    let vault = &mut ctx.accounts.vault;
-    let idx = vault.is_approver(&approver).ok_or(FlowdrenError::NotAnApprover)?;
-    let count = vault.approver_count as usize;
-    // The threshold must remain satisfiable: lower it first if needed.
-    require!(
-        (vault.approval_threshold as usize) < count,
-        FlowdrenError::ThresholdTooHigh
-    );
-    for i in idx..count - 1 {
-        vault.approvers[i] = vault.approvers[i + 1];
-    }
-    vault.approvers[count - 1] = Pubkey::default();
-    vault.approver_count -= 1;
-    vault.bump_config();
-    emit_config(vault);
-    Ok(())
+    apply_direct(&mut ctx.accounts.vault, ConfigChange::RemoveApprover(approver))
 }
 
 pub fn handle_set_approval_threshold(ctx: Context<ManageApprovers>, threshold: u8) -> Result<()> {
-    let vault = &mut ctx.accounts.vault;
-    require!(threshold <= vault.approver_count, FlowdrenError::ThresholdTooHigh);
-    vault.approval_threshold = threshold;
-    vault.bump_config();
-    emit_config(vault);
-    Ok(())
+    apply_direct(&mut ctx.accounts.vault, ConfigChange::SetApprovalThreshold(threshold))
 }
 
 pub fn handle_set_payout_threshold(ctx: Context<ManageApprovers>, threshold: u64) -> Result<()> {
-    let vault = &mut ctx.accounts.vault;
-    vault.payout_threshold = threshold;
-    emit!(LimitsChanged {
-        vault: vault.key(),
-        payout_threshold: vault.payout_threshold,
-        max_trade_amount: vault.max_trade_amount,
-    });
-    Ok(())
+    apply_direct(&mut ctx.accounts.vault, ConfigChange::SetPayoutThreshold(threshold))
 }
 
 pub fn handle_set_max_trade_amount(ctx: Context<ManageApprovers>, max_trade_amount: u64) -> Result<()> {
-    require!(max_trade_amount > 0, FlowdrenError::InvalidAmount);
-    let vault = &mut ctx.accounts.vault;
-    vault.max_trade_amount = max_trade_amount;
-    emit!(LimitsChanged {
-        vault: vault.key(),
-        payout_threshold: vault.payout_threshold,
-        max_trade_amount: vault.max_trade_amount,
-    });
-    Ok(())
+    apply_direct(&mut ctx.accounts.vault, ConfigChange::SetMaxTradeAmount(max_trade_amount))
 }
 
 // ─── report_accounting (anyone; read-only check, emits an event) ────────────

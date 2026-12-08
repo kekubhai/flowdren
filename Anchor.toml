@@ -5,11 +5,11 @@ anchor_version = "0.31.1"
 resolution = true
 skip-lint = false
 
-[programs.localnet]
-flowdren = "D83V15P2gLAH12ESvRav9oxceCBckPM6ThQMY8C1YQFr"
-
 [programs.devnet]
-flowdren = "D83V15P2gLAH12ESvRav9oxceCBckPM6ThQMY8C1YQFr"
+flowdren = "Ftx1BTP2NUhUUH3FseXxZiGgAFwg7DBkkgBKJL9oYoiJ"
+
+[programs.localnet]
+flowdren = "Ftx1BTP2NUhUUH3FseXxZiGgAFwg7DBkkgBKJL9oYoiJ"
 
 [registry]
 url = "https://api.apr.dev"

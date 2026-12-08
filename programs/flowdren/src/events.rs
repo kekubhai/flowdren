@@ -1,6 +1,6 @@
 use anchor_lang::prelude::*;
 
-use crate::state::{OutcomeSide, ProposalStatus, TradeAction};
+use crate::state::{ConfigChange, OutcomeSide, ProposalStatus, TradeAction};
 
 #[event]
 pub struct VaultInitialized { pub vault: Pubkey, pub authority: Pubkey, pub usdc_mint: Pubkey }
@@ -79,4 +79,15 @@ pub struct AccountingReport {
     pub reserved: u64,
     pub available: u64,
     pub reconciled: bool,
+}
+
+#[event]
+pub struct ConfigProposalUpdated {
+    pub vault: Pubkey,
+    pub proposal: Pubkey,
+    pub proposal_id: u64,
+    pub change: ConfigChange,
+    pub status: ProposalStatus,
+    pub approvals: u8,
+    pub rejections: u8,
 }

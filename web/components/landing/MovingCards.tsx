@@ -24,9 +24,9 @@ const CARDS: PrimitiveCard[] = [
   },
   {
     code: "IX_02",
-    title: "propose_trade",
+    title: "create_trade_proposal",
     tag: "PM_AMM // LIMIT_GUARD",
-    desc: "Reserves capital for a YES/NO prediction market trade with max cost and expiry bounds.",
+    desc: "Proposes a YES/NO trade with a minimum output and expiry; buy proposals reserve their USDC up front.",
     image: "/Instagram.jpeg",
     href: "/app/proposals",
   },
@@ -56,7 +56,7 @@ const CARDS: PrimitiveCard[] = [
   },
   {
     code: "IX_06",
-    title: "redeem_position",
+    title: "settle_position",
     tag: "SETTLEMENT_RETURN",
     desc: "Burns winning outcome tokens after market resolution and returns USDC to the treasury.",
     image: "/Instagram.jpeg",

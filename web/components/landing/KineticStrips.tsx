@@ -13,11 +13,11 @@ const ITEMS_WHITE = [
 
 const ITEMS_BLACK = [
   "SOLANA SETTLEMENT",
-  "ZERO CUSTODIAL BACKDOORS",
+  "GOVERNED CONFIG CHANGES",
   "DETERMINISTIC EXECUTION",
   "PM-AMM LIQUIDITY",
   "REAL-TIME RECONCILIATION",
-  "ANCHOR 0.31.1 VERIFIED",
+  "BUILT ON ANCHOR 0.31.1",
 ];
 
 function StripItems({ items, dark }: { items: string[]; dark?: boolean }) {

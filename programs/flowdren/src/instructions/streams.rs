@@ -70,6 +70,7 @@ pub fn handle_create_stream(
     let balance = ctx.accounts.usdc_token_account.amount;
     let vault = &mut ctx.accounts.vault;
     require!(!vault.needs_approval(total_amount), FlowdrenError::ExceedsUnilateralLimit);
+    vault.consume_unilateral(total_amount)?;
     vault.reserve(total_amount, balance)?;
 
     let stream = &mut ctx.accounts.stream;

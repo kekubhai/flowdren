@@ -4,8 +4,8 @@
 //! instead of depending on its crate we read the `Market` account by byte
 //! offset and build CPI instructions by hand. Every value below comes from
 //! sparkfun-labs/pm-amm @ d5b407b (anchor/programs/pm_amm/src/state.rs,
-//! instructions/swap.rs, instructions/claim_winnings.rs, idl/pm_amm.json).
-//! See PREDICT_INTEGRATION_AUDIT.md.
+//! instructions/swap.rs, instructions/claim_winnings.rs, idl/pm_amm.json),
+//! checked against tests/fixtures/pm_amm.json and the devnet bytecode.
 
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};

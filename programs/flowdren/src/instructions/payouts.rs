@@ -55,6 +55,10 @@ pub fn handle_create_one_time_payout(
     let balance = ctx.accounts.usdc_token_account.amount;
     let needs_approval = ctx.accounts.vault.needs_approval(amount);
     let immediate = !needs_approval && execute_after <= now;
+    if !needs_approval {
+        // Unilateral spend: draw down the authority's budget (no-op in bootstrap mode).
+        ctx.accounts.vault.consume_unilateral(amount)?;
+    }
 
     if immediate {
         require!(ctx.accounts.vault.available(balance) >= amount, FlowdrenError::InsufficientBalance);

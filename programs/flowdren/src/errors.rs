@@ -78,4 +78,8 @@ pub enum FlowdrenError {
     Unauthorized,
     #[msg("Streams must have an end timestamp")]
     StreamMustBeBounded,
+    #[msg("Governance is active: this change loosens it and needs an approved config proposal")]
+    GovernanceRequired,
+    #[msg("Config change is invalid for the current configuration")]
+    InvalidConfigChange,
 }

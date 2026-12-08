@@ -2,156 +2,212 @@
 
 **Govern the capital. Trade the outcomes.**
 
-Flowdren is a treasury for DAOs, Web3 organizations and investment groups that want to put shared USDC into Solana prediction markets without handing one person the keys. Members propose YES or NO positions on [PREDICT](https://predict-pm-amm.dev) markets. Approvers vote on-chain. Once the approval threshold is met, the **Flowdren program itself** executes the trade by CPI, signing as the treasury PDA.
+Flowdren is an on-chain programmable treasury and governance protocol on **Solana** for DAOs, Web3 teams, and investment collectives. It enables shared USDC treasuries to participate in [PREDICT](https://predict-pm-amm.dev) (`pm-AMM`) prediction markets **without handing custody or unilateral control to any single keypair**: once governance is active, even the vault authority can only tighten the rules alone; loosening them, like every trade, needs the approvers.
 
-USDC and outcome tokens never leave program custody. Every movement is recorded in an on-chain ledger that reconciles with the vault's real token balance.
+Members propose `YES` or `NO` outcome trades with slippage bounds and expiration timestamps. Registered approvers vote on-chain. Once the required quorum is reached, the **Flowdren Anchor program itself** executes the trade atomically via Cross-Program Invocation (CPI), signing as the treasury's Program Derived Address (`Vault` PDA). USDC and outcome tokens never leave program custody, and every lamport/token movement reconciles against an on-chain ledger.
 
-> **Status (8 December 2026)**
-> - The protocol is implemented and tested: **55 passing tests** against the real PREDICT bytecode dumped from devnet.
-> - The frontend reads live devnet PREDICT markets.
-> - Deploying Flowdren to devnet is **blocked only on devnet SOL** (faucets were rate-limited). See [Deploying to devnet](#deploying-to-devnet).
-> - Full findings: [PREDICT_INTEGRATION_AUDIT.md](PREDICT_INTEGRATION_AUDIT.md).
+---
 
-## What the program enforces
+## 1. Project Status & Verification Summary
 
-| Guarantee | Where it is enforced |
-|---|---|
-| A trade cannot execute until `approval_threshold` approvers have voted for it | `execute_trade` requires status `Approved` and `approvals ≥ required` |
-| Only registered approvers can vote, and each can vote once | `vote` checks membership; one `TradeApproval` PDA per (proposal, approver) |
-| Only members (the authority or approvers) can propose or execute | `is_member` checks |
-| Rejected, cancelled, expired or executed proposals cannot execute | status machine plus the `expires_at` check |
-| Changing approvers or the threshold invalidates in-flight votes | `config_version` snapshot on every proposal |
-| Two proposals cannot spend the same USDC | buy proposals reserve their amount against the **real** token balance |
-| Per-trade cap and minimum output | `max_trade_amount`; `min_output` is passed to PREDICT and re-checked from measured balance deltas |
-| The treasury PDA can only sign for the real PREDICT program | `predict_program` is address-pinned; the market's owner, size and discriminator are checked |
-| Accounting reconciles | `deposited + divested + redeemed − withdrawn − invested == token balance`; `report_accounting` fails on-chain if not |
+- **On-Chain Program (`programs/flowdren`)**: Implemented in Rust (`Anchor 0.31.1`, `sbpf v0`). Program ID: `Ftx1BTP2NUhUUH3FseXxZiGgAFwg7DBkkgBKJL9oYoiJ`.
+- **Protocol Test Suite (`tests/flowdren.ts`, `tests/trading.ts`)**: **65 integration tests** executed in-process via **LiteSVM** against the **real PREDICT pm-AMM bytecode** (`tests/fixtures/pm_amm.so` and `mpl_token_metadata.so`) dumped from Solana devnet; the fixture is byte-identical (SHA-256) to the program deployed on devnet as of 8 December 2026.
+- **Web Frontend (`web/`)**: Next.js 16 (App Router) + React 19 + TypeScript 5.9 application featuring:
+  - A full dark-obsidian & ice-blue (`#AFDDFF`) **landing page** (`/`) with fixed navbar, video hero, kinetic black-and-white ticker strips, 12-column asymmetric Bento Grid, left-to-right moving primitive cards, and execution pipeline.
+  - An **8-page live Treasury Web App** (`/app/*`) that reads real on-chain Solana state (Vaults, TradeProposals, MarketPositions, SPL balances, PREDICT markets, decoded transaction events) and signs real transactions via Wallet Standard (Phantom, Solflare, Backpack). No demo mode or simulated balances in `/app`.
+- **Devnet Deployment**: **Not deployed yet.** `scripts/devnet-e2e.ts` implements the full journey, but has not been run against a deployed program. Deploying needs ~4 devnet SOL and the keypair for the declared program ID (see [Deploy to Devnet](#deploy-to-devnet--run-live-e2e)).
 
-## Architecture
+---
 
-```
-Next.js app (wallet signs)
-   │ create_trade_proposal / approve_trade / reject_trade / execute_trade / settle_position
+## 2. System Architecture & Data Flow
+
+```text
+Next.js Frontend (/app/*, Wallet Standard)
+   │  create_trade_proposal / approve_trade / reject_trade / execute_trade / settle_position
    ▼
-Flowdren program ── Vault PDA ["vault", authority] owns ["vault-usdc", vault] and the outcome-token ATAs
-   │ invoke_signed (signer = Vault PDA)
+Flowdren Program (Ftx1BTP2NUhUUH3FseXxZiGgAFwg7DBkkgBKJL9oYoiJ)
+   │  Vault PDA ["vault", authority] owns ["vault-usdc", vault] & outcome-token ATAs
+   │  invoke_signed (signer = Vault PDA)
    ▼
-PREDICT pm-AMM  GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y  (swap, claim_winnings)
+PREDICT pm-AMM (GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y)
+   └─ swap(direction, amount_in, min_output) & claim_winnings(_amount)
 ```
 
-Accounts:
+### Core On-Chain Accounts (PDAs)
 
-| Account | Seeds | Purpose |
+| Account | PDA Seeds | Purpose |
 |---|---|---|
-| `Vault` | `["vault", authority]` | Ledger counters, reserved capital, approvers, threshold, limits, `config_version`, proposal counter |
-| `TradeProposal` | `["trade", vault, id]` | Market, Buy or Sell, YES or NO, amount, min output, rationale, votes, status, expiry, and the measured result |
-| `TradeApproval` | `["trade-vote", proposal, approver]` | One vote; its existence prevents double voting |
-| `MarketPosition` | `["position", vault, market]` | Invested and returned USDC, tokens bought and sold, status, realized PnL |
-| `Stream`, `PendingPayout` | unchanged seeds | The original payroll features, with their accounting fixed (see READINESS.md) |
+| `Vault` | `["vault", authority]` | Stores authority, USDC mint/token account, ledger counters (`total_deposited`, `total_withdrawn`, `total_invested`, `total_divested`, `total_redeemed`), `reserved` capital, up to 5 `approvers`, `approval_threshold`, `payout_threshold` (the authority's remaining unilateral budget), `max_trade_amount`, `config_version`, and `proposal_count` (shared by trade and config proposals). |
+| `TradeProposal` | `["trade", vault, id]` | Stores target PREDICT market, `Buy`/`Sell`, `Yes`/`No` side, amount, `min_output`, rationale, `config_version` snapshot, approval/rejection counts, status (`Pending`, `Approved`, `Rejected`, `Executed`, `Cancelled`, `Expired`), `expires_at`, and measured execution deltas. |
+| `TradeApproval` | `["trade-vote", proposal, approver]` | Existence of this PDA records one approver's vote and structurally prevents double-voting. |
+| `ConfigProposal` | `["config", vault, id]` | A governed configuration change (add/remove approver, threshold, unilateral budget, trade cap) with the same voting rules as trades; votes use `TradeApproval` PDAs. |
+| `MarketPosition` | `["position", vault, market]` | Tracks cumulative `usdc_invested`, `usdc_returned`, outcome tokens bought/sold, position status, and realized PnL for a vault + market pair. |
+| `Stream` | `["stream", vault, recipient]` | Bounded continuous USDC payment stream (`rate_per_second`, `start_timestamp`, `end_timestamp`, `total_withdrawn`, `paused`). |
+| `PendingPayout` | `["pending-payout", vault, payout_id]` | One-time payout queued for multi-approver sign-off when it exceeds the authority's remaining unilateral budget. |
 
-Source layout:
+---
 
+## 3. On-Chain Security Guarantees
+
+| # | Guarantee | Enforcement Mechanism |
+|---|---|---|
+| 1 | **Quorum before execution** | `execute_trade` requires `status == Approved` and `approvals >= required_approvals`. |
+| 2 | **Strict voter eligibility & no double-voting** | `approve_trade` / `reject_trade` verify approver membership and derive a unique `TradeApproval` PDA per `(proposal, approver)`. |
+| 3 | **Member-gated proposals & execution** | `is_member` checks restrict proposal creation and execution to the vault authority or registered approvers. |
+| 4 | **Terminal state & expiry enforcement** | Proposals in `Rejected`, `Cancelled`, `Expired`, or `Executed` states—or past `expires_at`—cannot execute. |
+| 5 | **Governance snapshot protection** | Modifying approvers or `approval_threshold` increments `Vault.config_version`, invalidating stale in-flight votes. |
+| 6 | **No double-spending of vault USDC** | Open buy proposals reserve capital against the **actual** vault SPL token balance (`available = balance - reserved`). |
+| 7 | **Slippage & trade-size caps** | Enforces `max_trade_amount` per proposal and verifies `min_output` via actual pre/post SPL token balance deltas. |
+| 8 | **CPI target & market pinning** | `predict_program` is address-pinned (`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`); market owner, byte length (`443`), and discriminator are validated on-chain. |
+| 9 | **Verifiable ledger reconciliation** | `ledger = deposited + divested + redeemed - withdrawn - invested`; `report_accounting` fails on-chain unless `ledger <= token_balance` and `reserved <= token_balance` (equality holds unless USDC was sent to the vault directly). Outcome tokens are not valued, so this checks bookkeeping, not solvency. |
+| 10 | **Governed configuration** | Once `approval_threshold >= 1`, the authority alone may only raise the threshold or lower a limit. Adding/removing approvers, lowering the threshold, or raising the unilateral budget or trade cap requires an approved `ConfigProposal`. The unilateral budget is consumed as it is spent, so it cannot be drained by repeated small payouts. |
+
+---
+
+## 4. Complete Instruction Surface (`programs/flowdren/src/lib.rs`)
+
+### Treasury Administration (`instructions/vault_admin.rs`)
+- `initialize_vault()` — Creates the `Vault` PDA and program-owned USDC token account.
+- `deposit(amount)` — Transfers USDC into the vault token account and updates `total_deposited`.
+- `add_approver(new_approver)` / `remove_approver(approver)` — Manages up to 5 approvers and bumps `config_version`. Bootstrap mode only; once governed, via a config proposal.
+- `set_approval_threshold(threshold)` — Sets required M-of-N approvals. Once governed, the authority may only raise it alone.
+- `set_payout_threshold(threshold)` — Sets the authority's unilateral budget. Once governed, the authority may only lower it alone.
+- `set_max_trade_amount(max_trade_amount)` — Caps maximum USDC per trade proposal. Once governed, the authority may only lower it alone.
+- `report_accounting()` — On-chain assertion that ledger accounting reconciles with real SPL balances.
+
+### Governed Configuration (`instructions/config_governance.rs`)
+- `create_config_proposal(change, ttl_seconds)` — Any member proposes a configuration change (governed mode only).
+- `vote_config_proposal(approve)` — Approvers vote; one `TradeApproval` PDA per approver.
+- `execute_config_proposal()` — Any member applies an approved, unexpired, non-stale change.
+- `close_config_proposal()` — Proposer or authority cancels; anyone marks an expired proposal.
+
+### Prediction-Market Governance & Execution (`instructions/trade_governance.rs`, `trade_execution.rs`, `positions.rs`)
+- `create_trade_proposal(args)` — Creates a `TradeProposal`, reserves USDC (for buys), and validates the PREDICT market.
+- `approve_trade()` / `reject_trade()` — Records an approver's vote via `TradeApproval` PDA.
+- `cancel_trade()` / `expire_trade()` — Closes/finalizes unexecuted proposals and releases reserved capital.
+- `execute_trade()` — Verifies quorum, invokes `PREDICT::swap` via `invoke_signed`, verifies balance deltas, updates `Vault` + `MarketPosition`.
+- `settle_position()` — Invokes `PREDICT::claim_winnings` after market resolution, returning USDC to the vault and closing emptied outcome ATAs.
+
+### Payroll Streams & One-Time Payouts (`instructions/streams.rs`, `payouts.rs`)
+- `create_stream(rate_per_second, start_timestamp, end_timestamp)` — Creates a bounded USDC stream.
+- `withdraw_from_stream()` — Lets the recipient claim accrued tokens.
+- `pause_stream(paused)` / `cancel_stream()` — Freezes withdrawals or cancels and settles owed stream funds.
+- `create_one_time_payout(payout_id, amount, execute_after)` — Executes immediately if it fits the authority's remaining unilateral budget (which it then consumes), or queues a `PendingPayout`.
+- `approve_payout()` / `execute_pending_payout()` / `cancel_pending_payout()` — Multi-approver workflow for large payouts.
+
+---
+
+## 5. Web Frontend & UI/UX (`web/`)
+
+The frontend is built with **Next.js 16 (App Router)**, **React 19**, **Tailwind CSS** (scoped to landing components), and custom CSS (`web/app.css`, `web/landing.css`) unified under a single **dark obsidian (`#000000` / `#080a0e`) + ice-blue (`#AFDDFF`)** architectural design system:
+
+- **Branding & Assets**:
+  - Custom geometric SVG favicon ([`web/app/icon.svg`](web/app/icon.svg)) and shared `<BrandLogo />` component ([`web/components/BrandLogo.tsx`](web/components/BrandLogo.tsx)).
+  - 4 visual artworks in `web/public/` (`Glass flower 1.jpeg`, `Instagram.jpeg`, `_ (83).jpeg`, `_ (84).jpeg`).
+- **Landing Page (`/`)**:
+  - `Navbar.tsx` — Fixed `68px` glassmorphic navigation bar with numbered links (`01. TREASURY`–`04. GOVERNANCE`), program/cluster status pill, `Open App ↗` CTA, and mobile drawer.
+  - `Hero.tsx` — Full-viewport architectural grid with background video, `[ TREASURY_PDA ]` / `[ APPROVER_QUORUM ]` / `[ PREDICT_CPI ]` nodes, and primary CTA.
+  - `KineticStrips.tsx` — Dual opposing-direction movable **black & white** ticker strips with WCAG-compliant Pause/Play control.
+  - `BentoGrid.tsx` — 12-column asymmetric Bento Grid integrating all 4 `web/public/` artworks cleanly with `object-contain` framing.
+  - `MovingCards.tsx` — Left-to-right infinite moving protocol primitive cards (`initialize_vault`, `propose_trade`, `approve_trade`, `execute_trade`, `create_stream`, `redeem_position`) with hover-pause and Pause/Play toggle.
+  - `ExecutionPipeline.tsx` — 4-step governed execution walkthrough, closing CTA, and footer.
+- **Treasury App (`/app/*`)**:
+  - `Shell.tsx` — Sticky dark sidebar with pill-rounded navigation items, `TreasurySelector` (address loader + member vault pills), network mismatch indicator, Wallet Standard `WalletMultiButton`, and live `TxTray` transaction status drawer.
+  - **8 Pages**:
+    1. `/app` — Overview (vault balances, ledger reconciliation status, open proposals, active positions)
+    2. `/app/treasury` — Deposit USDC, manage streams, one-time payouts, and on-chain accounting ledger
+    3. `/app/markets` — Live devnet PREDICT markets browser + quick trade proposal launcher
+    4. `/app/proposals` — Create, inspect, cancel, expire, and execute trade proposals
+    5. `/app/approvals` — Approver voting queue for pending trades and payouts
+    6. `/app/portfolio` — Open/resolved `MarketPosition` tracking and `settle_position` redemptions
+    7. `/app/activity` — Decoded on-chain Flowdren events feed
+    8. `/app/settings` — Authority controls for approvers, approval threshold, payout threshold, and max trade amount
+
+---
+
+## 6. Repository Structure
+
+```text
+flowdren/
+├── Anchor.toml                         # Anchor 0.31.1 workspace & program ID config
+├── Cargo.toml                          # Rust workspace manifest
+├── package.json                        # Root scripts: build, test, test:protocol, fixtures:dump, devnet:e2e, idl:sync
+├── tsconfig.json                       # TypeScript config for Mocha/LiteSVM tests & devnet script
+├── README.md                           # Comprehensive project & evaluation documentation (this file)
+├── programs/
+│   └── flowdren/
+│       ├── Cargo.toml                  # Flowdren Anchor crate manifest
+│       └── src/
+│           ├── lib.rs                  # Program entrypoints (23 instructions)
+│           ├── constants.rs            # Seeds, limits, PREDICT program ID
+│           ├── errors.rs               # Custom Anchor error codes
+│           ├── events.rs               # On-chain Anchor events
+│           ├── integrations/predict.rs # PREDICT market account decoder & CPI builders
+│           ├── state/                  # Vault, TradeProposal, TradeApproval, MarketPosition, Stream, PendingPayout
+│           └── instructions/           # vault_admin, trade_governance, trade_execution, positions, streams, payouts
+├── tests/
+│   ├── flowdren.ts                     # Vault, stream, payout & accounting regression tests
+│   ├── trading.ts                      # Governance, swap CPI, settlement & accounting tests
+│   ├── helpers.ts                      # LiteSVM test harness
+│   └── fixtures/                       # Devnet-dumped pm_amm.so, mpl_token_metadata.so, pm_amm.json
+├── scripts/
+│   └── devnet-e2e.ts                   # Live devnet end-to-end verification script
+└── web/                                # Next.js 16 frontend
+    ├── app/                            # App Router pages (/, /icon.svg, /app/*)
+    ├── components/                     # BrandLogo, landing/*, app/*
+    ├── lib/                            # Solana/Anchor client, PREDICT SDK wrapper, config, IDLs
+    ├── public/                         # 4 visual assets used on the landing page
+    ├── app.css                         # Dark obsidian + ice-blue theme for /app/*
+    └── landing.css                     # Scoped styles & compositor-only animations for /
 ```
-programs/flowdren/src/
-  lib.rs                     instruction entry points
-  constants.rs errors.rs events.rs
-  state/                     vault, trade_proposal, trade_approval, market_position, stream, payout
-  instructions/              vault_admin, trade_governance, trade_execution, positions, streams, payouts
-  integrations/predict.rs    PREDICT market decoding and CPI builders (swap, claim_winnings)
-tests/
-  trading.ts                 governance, trading, settlement and accounting against the real PREDICT bytecode
-  flowdren.ts                treasury, streams, payouts and READINESS regressions
-  helpers.ts                 LiteSVM harness
-  fixtures/                  pm_amm.so and mpl_token_metadata.so (dumped from devnet), pm_amm.json (official IDL)
-scripts/devnet-e2e.ts        full journey against the live devnet PREDICT
-web/                         Next.js app (landing at /, treasury app at /app)
-```
 
-## Quick start
+---
 
-Prerequisites:
-- Rust
-- Solana CLI (Agave 2.x–4.x)
-- Anchor CLI **0.31.1**
-- Node ≥ 20
+## 7. Quick Start & Commands
 
-See [COMMANDS.md](COMMANDS.md) for installation.
+### Prerequisites
+- **Rust** (`1.84+`), **Solana CLI** (Agave `2.x–4.x`), **Anchor CLI `0.31.1`**, **Node.js `>= 20`**.
 
+### Build & Run Protocol Tests (LiteSVM — no validator or network required)
 ```bash
 npm install
-npm run build             # SBF build (sbpf v0) + IDL + copies the IDL into web/
-npm run test:protocol     # 55 tests in LiteSVM with the real PREDICT bytecode
+npm run build             # Builds SBF program, generates IDL/types, syncs IDL to web/lib/idl/
+npm run test:protocol     # Runs all 65 tests in tests/flowdren.ts & tests/trading.ts
 ```
 
-`npm test` runs both steps.
+### Run & Build the Web Frontend
+```bash
+cp web/.env.example web/.env.local
+npm --prefix web install
+npm --prefix web run dev          # http://localhost:3000 (landing) and /app (treasury dashboard)
+npm --prefix web run typecheck    # TypeScript verification
+npm --prefix web run build       # Production build verification
+```
 
-The tests need no validator and no network: [LiteSVM](https://github.com/LiteSVM/litesvm) runs the programs in-process and lets the tests move the clock forward. That matters because PREDICT markets last at least 300 s before they can resolve.
-
-### Frontend
+### Deploy to Devnet & Run Live E2E
+Before deploying, check that the program keypair matches the declared program ID:
 
 ```bash
-cp web/.env.example web/.env.local     # adjust if you deploy your own program ID
-npm --prefix web install
-npm --prefix web run dev               # http://localhost:3000, app at /app
+solana-keygen pubkey target/deploy/flowdren-keypair.json   # must print Ftx1BTP2NUhUUH3FseXxZiGgAFwg7DBkkgBKJL9oYoiJ
 ```
 
-The app has eight pages: Overview, Treasury, Prediction Markets, Trade Proposals, Approvals, Portfolio, Activity and Settings. All data is read from Solana: the vault and proposal accounts, SPL token balances, PREDICT market accounts, and events decoded from transaction logs.
+If it does not, either place the matching keypair at that path, or switch to a new ID with `anchor keys sync && npm run build` (this rewrites `declare_id!`, `Anchor.toml` and the synced web IDL). Then:
 
-There is no demo mode and no simulated state. Each transaction shows its progress: checking, awaiting signature, submitted, confirming, then confirmed or failed, with an explorer link. Success is shown only after confirmation.
+```bash
+solana program deploy -u devnet target/deploy/flowdren.so --program-id target/deploy/flowdren-keypair.json
+npm run devnet:e2e
+```
 
-Wallets are discovered through the Wallet Standard, so Phantom, Solflare and Backpack work with no extra code. Explicit Phantom and Solflare adapters are also registered as a fallback for older extension builds.
+---
 
-### Hosted frontend (Vercel)
+## 8. Devnet Constants & Trust Assumptions
 
-The Next.js app lives in `web/`. Set the Vercel project's **Root Directory** to `web` and use the Node.js version pinned in `.nvmrc`. [`web/vercel.json`](web/vercel.json) pins the Next.js framework preset.
-
-Set `NEXT_PUBLIC_SOLANA_CLUSTER`, `NEXT_PUBLIC_RPC_URL` and (once deployed) `NEXT_PUBLIC_FLOWDREN_PROGRAM_ID` in the project's environment variables. The build fails on any TypeScript error, so run `npm --prefix web run typecheck` before pushing. CI runs the same web build plus `cargo check` on every push and pull request.
-
-## Deploying to devnet
-
-1. Get about **4 devnet SOL** for the deployer. Use `solana airdrop 2` (rate-limited), <https://faucet.solana.com>, or the PREDICT faucet.
-2. Choose the program ID:
-   - **Original ID** `D83V15P2…`: put its keypair at `target/deploy/flowdren-keypair.json`.
-   - **New ID**: run `anchor keys sync && npm run build`. This rewrites `declare_id!` and `Anchor.toml`.
-3. Deploy:
-   ```bash
-   solana program deploy -u devnet target/deploy/flowdren.so --program-id target/deploy/flowdren-keypair.json
-   ```
-4. Run the end-to-end journey against the live PREDICT deployment:
-   ```bash
-   npm run devnet:e2e
-   ```
-   The script:
-   1. funds itself with mUSDC from the faucet;
-   2. creates a real PREDICT market;
-   3. creates and funds the treasury, then adds two approvers with a threshold of 2;
-   4. proposes a trade and shows that execution is blocked at 0/2 and 1/2 and that an outsider's vote is rejected;
-   5. approves and executes the trade through PREDICT;
-   6. waits for the market to end, resolves it, redeems through PREDICT, and checks the accounting.
-
-   Every step prints an explorer link.
-5. Point the web app at the program: set `NEXT_PUBLIC_FLOWDREN_PROGRAM_ID` in `web/.env.local`.
-
-## Devnet constants (PREDICT)
-
-| | |
-|---|---|
-| PREDICT program | `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` |
-| mUSDC (6 decimals) | `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ` |
-| Faucet | `POST https://pm-amm-devnet.vercel.app/api/faucet {"wallet": "<pubkey>"}` |
-| Flowdren program (source) | `D83V15P2gLAH12ESvRav9oxceCBckPM6ThQMY8C1YQFr` (not yet deployed; see above) |
-
-## Trust assumptions
-
-Flowdren removes single-key control of treasury funds. It does not remove these:
-
-- **Market resolution.** PREDICT markets are resolved manually by their creator. The UI shows the resolver for every market.
-- **PREDICT upgrades.** PREDICT can be upgraded by its maintainers (`ETGKSFc7…`).
-- **The vault authority** manages the approver list and limits. It cannot move trade funds alone once a threshold is set, but it could add approvers it controls. For real funds, make the authority a multisig.
-- **The authority's unilateral limit.** Payouts and streams below `payout_threshold` need no approvals. The default is 0 once governance is configured.
-
-## Documentation
-
-- [PREDICT_INTEGRATION_AUDIT.md](PREDICT_INTEGRATION_AUDIT.md): protocol facts, the CPI feasibility analysis, security analysis and evidence.
-- [READINESS.md](READINESS.md): the earlier blockers and how each was resolved, plus what remains.
-- [COMMANDS.md](COMMANDS.md): toolchain setup, commands and troubleshooting.
-- [project.md](project.md): project overview and file map.
+- **PREDICT Program**: `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`
+- **Devnet Collateral (mUSDC, 6 decimals)**: `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ`
+- **Devnet Faucet**: `POST https://pm-amm-devnet.vercel.app/api/faucet` (`{"wallet": "<pubkey>"}`)
+- **Trust Assumptions**:
+  1. **Market Resolution**: PREDICT markets are resolved manually by their market creator (no decentralized oracle); the Flowdren UI displays the resolver pubkey on every market.
+  2. **PREDICT Upgradeability**: PREDICT is BPF-upgradeable by its maintainers (`ETGKSFc7…`).
+  3. **Bootstrap Mode**: Until an approval threshold is set, the vault authority controls the treasury alone. Once governed, it can still veto (cancel) open proposals and tighten the rules, but cannot loosen them or move funds beyond its approved unilateral budget. For production treasuries, the authority itself should be a multisig.
+  4. **Unilateral Budget**: Streams and payouts that fit `payout_threshold` need no votes and consume it. It is `0` by default; raising it once governed needs a config proposal.
+  5. **Market Creator Conflicts**: Flowdren does not yet block proposals on markets created (and therefore resolved) by a vault member. Check the resolver before approving.

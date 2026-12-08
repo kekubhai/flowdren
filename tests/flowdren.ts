@@ -1,7 +1,7 @@
 /**
  * Treasury, streams, approvers and one-time payouts (the original Flowdren
  * suite, ported to LiteSVM so time is deterministic), plus regression tests
- * for every blocker listed in READINESS.md.
+ * for the payroll and treasury regressions found in earlier reviews.
  */
 import { expect } from "chai";
 import {
@@ -13,6 +13,7 @@ import {
   SYSVAR_RENT_PUBKEY,
   TOKEN_PROGRAM_ID,
   USDC,
+  configGov,
   flowdren,
   payoutPda,
   streamPda,
@@ -251,7 +252,7 @@ describe("flowdren: treasury, streams and payouts", () => {
       expect(env.tokenBalance(env.ata(usdc, recipient.publicKey))).to.equal(40_000_000n);
     });
 
-    it("cancel pays vested-but-unwithdrawn funds and releases the rest (READINESS #3)", async () => {
+    it("cancel pays vested-but-unwithdrawn funds and releases the rest", async () => {
       env.setTime(start + 55);
       await v.pause(recipient.publicKey, true); // even while paused, earned funds are owed
       await v.cancel(recipient.publicKey);
@@ -271,7 +272,7 @@ describe("flowdren: treasury, streams and payouts", () => {
       expect(await err(() => v.withdraw(r2))).to.contain("NothingToWithdraw");
     });
 
-    it("cannot reserve more than the real unreserved balance (READINESS #1)", async () => {
+    it("cannot reserve more than the real unreserved balance", async () => {
       // Pay out most of the treasury immediately, then try to over-reserve.
       const bal = Number(v.balance()) / 1e6;
       await v.payout(1, recipient.publicKey, USDC(bal - 40));
@@ -282,7 +283,8 @@ describe("flowdren: treasury, streams and payouts", () => {
   });
 
   describe("approver management", () => {
-    const [a1, a2, a3] = [Keypair.generate(), Keypair.generate(), Keypair.generate()];
+    // Funded: once governance is active, approvers sign config votes.
+    const [a1, a2, a3] = [env.newWallet(), env.newWallet(), env.newWallet()];
 
     it("adds approvers to the vault", async () => {
       await v.admin("addApprover", a1.publicKey);
@@ -306,9 +308,11 @@ describe("flowdren: treasury, streams and payouts", () => {
     });
 
     it("cannot remove an approver if the threshold would become unreachable", async () => {
-      expect(await err(() => v.admin("removeApprover", a2.publicKey))).to.contain("ThresholdTooHigh");
-      await v.admin("addApprover", a3.publicKey);
-      await v.admin("removeApprover", a3.publicKey);
+      const gov = configGov(env, v.vault);
+      // 2-of-2: removing a2 would leave the threshold unreachable, so the proposal is refused up front.
+      expect(await err(() => gov.propose(a1, { removeApprover: [a2.publicKey] }))).to.contain("ThresholdTooHigh");
+      await gov.pass({ addApprover: [a3.publicKey] }, [a1, a2]);
+      await gov.pass({ removeApprover: [a3.publicKey] }, [a1, a2]);
       expect(v.state().approverCount).to.equal(2);
     });
   });
@@ -328,8 +332,9 @@ describe("flowdren: treasury, streams and payouts", () => {
       await g.deposit(USDC(500), auth2);
       await g.admin("addApprover", a1.publicKey);
       await g.admin("addApprover", a2.publicKey);
-      await g.admin("setApprovalThreshold", 2);
+      // Bootstrap mode: the authority configures alone, then switches governance on.
       await g.admin("setPayoutThreshold", USDC(50));
+      await g.admin("setApprovalThreshold", 2);
     });
 
     it("payout below payout_threshold executes immediately", async () => {
@@ -368,7 +373,7 @@ describe("flowdren: treasury, streams and payouts", () => {
       expect(await err(() => g.execute(stranger, 11, payee.publicKey))).to.contain("PayoutAlreadyExecuted");
     });
 
-    it("future execute_after: approvals are kept, execution waits (READINESS #4)", async () => {
+    it("future execute_after: approvals are kept, execution waits", async () => {
       const at = env.now() + 1000;
       await g.payout(12, payee.publicKey, USDC(100), at);
       await g.approve(a1, 12, payee.publicKey);
@@ -394,7 +399,8 @@ describe("flowdren: treasury, streams and payouts", () => {
     it("config changes invalidate pending approvals; authority can cancel to release funds", async () => {
       await g.payout(14, payee.publicKey, USDC(100));
       await g.approve(a1, 14, payee.publicKey);
-      await g.admin("setApprovalThreshold", 1);
+      // Lowering the threshold loosens governance, so it passes through a config proposal.
+      await configGov(env, g.vault).pass({ setApprovalThreshold: [1] }, [a1, a2]);
       expect(await err(() => g.approve(a2, 14, payee.publicKey))).to.contain("StaleConfiguration");
       await g.cancelPayout(14);
       expect(g.state().reserved.toNumber()).to.equal(0);
@@ -404,6 +410,126 @@ describe("flowdren: treasury, streams and payouts", () => {
       const s = g.state();
       const ledger = BigInt(s.totalDeposited.toString()) - BigInt(s.totalWithdrawn.toString());
       expect(ledger).to.equal(g.balance());
+    });
+  });
+
+  describe("the authority cannot bypass governance (audit F-01)", () => {
+    const owner = env.newWallet();
+    const [a1, a2, a3] = [env.newWallet(), env.newWallet(), env.newWallet()];
+    const outsider = env.newWallet();
+    const payee = env.newWallet();
+    let h: Awaited<ReturnType<typeof initVault>>;
+    let gov: ReturnType<typeof configGov>;
+    const MAX = new BN("18446744073709551615");
+
+    before(async () => {
+      fund(owner, USDC(2_000));
+      fund(payee, new BN(0));
+      h = await initVault(env, owner, usdc);
+      await h.deposit(USDC(1_000), owner);
+      gov = configGov(env, h.vault);
+      // Bootstrap: the authority configures alone, then turns governance on (2 of 3).
+      await h.admin("addApprover", a1.publicKey);
+      await h.admin("addApprover", a2.publicKey);
+      await h.admin("addApprover", a3.publicKey);
+      await h.admin("setPayoutThreshold", USDC(50));
+      await h.admin("setApprovalThreshold", 2);
+    });
+
+    it("the audit exploit fails: raising its own budget is refused and nothing is paid", async () => {
+      expect(await err(() => h.admin("setPayoutThreshold", MAX))).to.contain("GovernanceRequired");
+      const before = h.balance();
+      await h.payout(100, owner.publicKey, USDC(1_000)); // above budget: reserved, waits for approvals
+      expect(h.balance()).to.equal(before);
+      expect(h.state().reserved.toString()).to.equal(USDC(1_000).toString());
+      await h.cancelPayout(100);
+    });
+
+    it("loosening changes are refused on the direct path", async () => {
+      expect(await err(() => h.admin("setApprovalThreshold", 1))).to.contain("GovernanceRequired");
+      expect(await err(() => h.admin("setApprovalThreshold", 0))).to.contain("GovernanceRequired");
+      expect(await err(() => h.admin("addApprover", owner.publicKey))).to.contain("GovernanceRequired");
+      expect(await err(() => h.admin("removeApprover", a3.publicKey))).to.contain("GovernanceRequired");
+      await h.admin("setMaxTradeAmount", USDC(500)); // lowering the cap: allowed alone
+      expect(await err(() => h.admin("setMaxTradeAmount", USDC(501)))).to.contain("GovernanceRequired");
+      expect(h.state().approvalThreshold).to.equal(2);
+      expect(h.state().approverCount).to.equal(3);
+    });
+
+    it("tightening stays unilateral", async () => {
+      await h.admin("setMaxTradeAmount", USDC(500));
+      await h.admin("setApprovalThreshold", 3);
+      expect(h.state().approvalThreshold).to.equal(3);
+      await gov.pass({ setApprovalThreshold: [2] }, [a1, a2, a3]); // going back down needs all three now
+      expect(h.state().approvalThreshold).to.equal(2);
+    });
+
+    it("the unilateral budget is spent, not reused", async () => {
+      const paid = () => env.tokenBalance(env.ata(usdc, payee.publicKey));
+      await h.payout(101, payee.publicKey, USDC(30));
+      expect(paid()).to.equal(30_000_000n);
+      expect(h.state().payoutThreshold.toString()).to.equal(USDC(20).toString());
+      await h.payout(102, payee.publicKey, USDC(30)); // would fit the old per-payout cap; exceeds the remaining budget
+      expect(paid()).to.equal(30_000_000n);
+      expect(h.state().reserved.toString()).to.equal(USDC(30).toString());
+      await h.cancelPayout(102);
+      await h.admin("setPayoutThreshold", USDC(5)); // lowering is allowed alone
+      expect(h.state().payoutThreshold.toString()).to.equal(USDC(5).toString());
+    });
+
+    it("an approved config proposal applies the change", async () => {
+      const p = await gov.propose(a1, { setPayoutThreshold: [USDC(80)] });
+      await gov.vote(a1, p);
+      expect(await err(() => gov.execute(a1, p))).to.contain("InvalidProposalState"); // 1 of 2
+      await gov.vote(a2, p);
+      await gov.execute(a2, p);
+      expect(gov.status(p)).to.equal("executed");
+      expect(h.state().payoutThreshold.toString()).to.equal(USDC(80).toString());
+      expect(await err(() => gov.execute(a2, p))).to.contain("InvalidProposalState");
+    });
+
+    it("config votes: outsiders, double votes and non-members are refused", async () => {
+      const p = await gov.propose(a1, { setMaxTradeAmount: [USDC(900)] });
+      expect(await err(() => gov.vote(outsider, p))).to.contain("NotAnApprover");
+      await gov.vote(a1, p);
+      expect(await err(() => gov.vote(a1, p))).to.match(/already in use|0x0/);
+      expect(await err(() => gov.propose(outsider, { setMaxTradeAmount: [USDC(1)] }))).to.contain("NotAMember");
+      await gov.close(a1, p);
+      expect(gov.status(p)).to.equal("cancelled");
+    });
+
+    it("rejections that make the threshold unreachable reject the proposal", async () => {
+      const p = await gov.propose(a1, { removeApprover: [a3.publicKey] });
+      await gov.vote(a2, p, false);
+      await gov.vote(a3, p, false);
+      expect(gov.status(p)).to.equal("rejected");
+      expect(await err(() => gov.execute(a1, p))).to.contain("InvalidProposalState");
+    });
+
+    it("another config change makes an in-flight config proposal stale", async () => {
+      const p = await gov.propose(a1, { setMaxTradeAmount: [USDC(700)] });
+      await gov.vote(a1, p);
+      await h.admin("setApprovalThreshold", 3); // tightening bumps config_version
+      expect(await err(() => gov.vote(a2, p))).to.contain("StaleConfiguration");
+      await gov.pass({ setApprovalThreshold: [2] }, [a1, a2, a3]);
+    });
+
+    it("expired config proposals cannot execute; anyone may close them", async () => {
+      const p = await gov.propose(a1, { setMaxTradeAmount: [USDC(600)] }, 60);
+      await gov.vote(a1, p);
+      await gov.vote(a2, p);
+      expect(await err(() => gov.close(outsider, p))).to.contain("Unauthorized"); // not yet expired
+      env.advance(61);
+      expect(await err(() => gov.execute(a1, p))).to.contain("ProposalExpired");
+      await gov.close(outsider, p);
+      expect(gov.status(p)).to.equal("expired");
+    });
+
+    it("proposals are refused in bootstrap mode, where the authority configures directly", async () => {
+      const solo = env.newWallet();
+      fund(solo, USDC(10));
+      const s2 = await initVault(env, solo, usdc);
+      expect(await err(() => configGov(env, s2.vault).propose(solo, { setMaxTradeAmount: [USDC(1)] }))).to.contain("ThresholdNotConfigured");
     });
   });
 });

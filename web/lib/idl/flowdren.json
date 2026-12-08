@@ -1,5 +1,5 @@
 {
-  "address": "D83V15P2gLAH12ESvRav9oxceCBckPM6ThQMY8C1YQFr",
+  "address": "Ftx1BTP2NUhUUH3FseXxZiGgAFwg7DBkkgBKJL9oYoiJ",
   "metadata": {
     "name": "flowdren",
     "version": "0.2.0",
@@ -495,6 +495,168 @@
       "args": []
     },
     {
+      "name": "close_config_proposal",
+      "discriminator": [
+        61,
+        160,
+        200,
+        11,
+        189,
+        113,
+        250,
+        61
+      ],
+      "accounts": [
+        {
+          "name": "caller",
+          "signer": true
+        },
+        {
+          "name": "vault",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault.authority",
+                "account": "Vault"
+              }
+            ]
+          },
+          "relations": [
+            "proposal"
+          ]
+        },
+        {
+          "name": "proposal",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault"
+              },
+              {
+                "kind": "account",
+                "path": "proposal.proposal_id",
+                "account": "ConfigProposal"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "create_config_proposal",
+      "discriminator": [
+        203,
+        82,
+        247,
+        8,
+        199,
+        55,
+        210,
+        176
+      ],
+      "accounts": [
+        {
+          "name": "proposer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault.authority",
+                "account": "Vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "proposal",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault"
+              },
+              {
+                "kind": "account",
+                "path": "vault.proposal_count",
+                "account": "Vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "change",
+          "type": {
+            "defined": {
+              "name": "ConfigChange"
+            }
+          }
+        },
+        {
+          "name": "ttl_seconds",
+          "type": "i64"
+        }
+      ]
+    },
+    {
       "name": "create_one_time_payout",
       "discriminator": [
         103,
@@ -887,6 +1049,80 @@
           "type": "u64"
         }
       ]
+    },
+    {
+      "name": "execute_config_proposal",
+      "discriminator": [
+        166,
+        207,
+        12,
+        5,
+        157,
+        203,
+        131,
+        232
+      ],
+      "accounts": [
+        {
+          "name": "executor",
+          "signer": true
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault.authority",
+                "account": "Vault"
+              }
+            ]
+          },
+          "relations": [
+            "proposal"
+          ]
+        },
+        {
+          "name": "proposal",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault"
+              },
+              {
+                "kind": "account",
+                "path": "proposal.proposal_id",
+                "account": "ConfigProposal"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
     },
     {
       "name": "execute_pending_payout",
@@ -2070,6 +2306,123 @@
       "args": []
     },
     {
+      "name": "vote_config_proposal",
+      "discriminator": [
+        185,
+        145,
+        236,
+        127,
+        45,
+        236,
+        68,
+        118
+      ],
+      "accounts": [
+        {
+          "name": "approver",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "vault",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault.authority",
+                "account": "Vault"
+              }
+            ]
+          },
+          "relations": [
+            "proposal"
+          ]
+        },
+        {
+          "name": "proposal",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault"
+              },
+              {
+                "kind": "account",
+                "path": "proposal.proposal_id",
+                "account": "ConfigProposal"
+              }
+            ]
+          }
+        },
+        {
+          "name": "vote",
+          "docs": [
+            "`init` fails if this approver already voted: no double votes."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  114,
+                  97,
+                  100,
+                  101,
+                  45,
+                  118,
+                  111,
+                  116,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "proposal"
+              },
+              {
+                "kind": "account",
+                "path": "approver"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "approve",
+          "type": "bool"
+        }
+      ]
+    },
+    {
       "name": "withdraw_from_stream",
       "discriminator": [
         212,
@@ -2163,6 +2516,19 @@
   ],
   "accounts": [
     {
+      "name": "ConfigProposal",
+      "discriminator": [
+        159,
+        239,
+        163,
+        63,
+        154,
+        191,
+        78,
+        98
+      ]
+    },
+    {
       "name": "MarketPosition",
       "discriminator": [
         136,
@@ -2253,6 +2619,19 @@
         111,
         124,
         67
+      ]
+    },
+    {
+      "name": "ConfigProposalUpdated",
+      "discriminator": [
+        96,
+        114,
+        91,
+        121,
+        30,
+        109,
+        118,
+        10
       ]
     },
     {
@@ -2576,6 +2955,16 @@
       "code": 6037,
       "name": "StreamMustBeBounded",
       "msg": "Streams must have an end timestamp"
+    },
+    {
+      "code": 6038,
+      "name": "GovernanceRequired",
+      "msg": "Governance is active: this change loosens it and needs an approved config proposal"
+    },
+    {
+      "code": 6039,
+      "name": "InvalidConfigChange",
+      "msg": "Config change is invalid for the current configuration"
     }
   ],
   "types": [
@@ -2607,6 +2996,171 @@
           {
             "name": "reconciled",
             "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ConfigChange",
+      "docs": [
+        "A change to the vault's governance configuration."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "AddApprover",
+            "fields": [
+              "pubkey"
+            ]
+          },
+          {
+            "name": "RemoveApprover",
+            "fields": [
+              "pubkey"
+            ]
+          },
+          {
+            "name": "SetApprovalThreshold",
+            "fields": [
+              "u8"
+            ]
+          },
+          {
+            "name": "SetPayoutThreshold",
+            "fields": [
+              "u64"
+            ]
+          },
+          {
+            "name": "SetMaxTradeAmount",
+            "fields": [
+              "u64"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ConfigProposal",
+      "docs": [
+        "Governed configuration change. PDA seeds: [\"config\", vault, proposal_id].",
+        "",
+        "Once governance is active (`approval_threshold >= 1`) the authority alone",
+        "may only tighten the configuration. Anything that loosens it (adding or",
+        "removing approvers, lowering the threshold, raising a limit) must pass",
+        "through one of these, approved by the current threshold. `proposal_id`",
+        "shares `vault.proposal_count` with trade proposals."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "vault",
+            "type": "pubkey"
+          },
+          {
+            "name": "proposal_id",
+            "type": "u64"
+          },
+          {
+            "name": "proposer",
+            "type": "pubkey"
+          },
+          {
+            "name": "change",
+            "type": {
+              "defined": {
+                "name": "ConfigChange"
+              }
+            }
+          },
+          {
+            "name": "approvals",
+            "type": "u8"
+          },
+          {
+            "name": "rejections",
+            "type": "u8"
+          },
+          {
+            "name": "required_approvals",
+            "docs": [
+              "Threshold snapshot at creation."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "config_version",
+            "type": "u32"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": {
+                "name": "ProposalStatus"
+              }
+            }
+          },
+          {
+            "name": "created_at",
+            "type": "i64"
+          },
+          {
+            "name": "expires_at",
+            "type": "i64"
+          },
+          {
+            "name": "executed_at",
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ConfigProposalUpdated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "vault",
+            "type": "pubkey"
+          },
+          {
+            "name": "proposal",
+            "type": "pubkey"
+          },
+          {
+            "name": "proposal_id",
+            "type": "u64"
+          },
+          {
+            "name": "change",
+            "type": {
+              "defined": {
+                "name": "ConfigChange"
+              }
+            }
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": {
+                "name": "ProposalStatus"
+              }
+            }
+          },
+          {
+            "name": "approvals",
+            "type": "u8"
+          },
+          {
+            "name": "rejections",
+            "type": "u8"
           }
         ]
       }
@@ -3458,9 +4012,10 @@
           {
             "name": "payout_threshold",
             "docs": [
-              "Largest amount the authority may move without approvals",
-              "(single payouts and stream budgets). Only meaningful when",
-              "`approval_threshold > 0`."
+              "The authority's remaining unilateral budget: USDC it may still move",
+              "without approvals (payouts and stream budgets), consumed as it is",
+              "used. Only meaningful when `approval_threshold > 0`; raising it then",
+              "requires an approved config proposal."
             ],
             "type": "u64"
           },

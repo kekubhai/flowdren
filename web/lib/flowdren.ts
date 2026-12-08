@@ -40,6 +40,7 @@ export const vaultUsdcPda = (vault: PublicKey) => pda([Buffer.from("vault-usdc")
 export const tradePda = (vault: PublicKey, id: number | BN) => pda([Buffer.from("trade"), vault.toBuffer(), u64le(id)]);
 export const votePda = (proposal: PublicKey, approver: PublicKey) => pda([Buffer.from("trade-vote"), proposal.toBuffer(), approver.toBuffer()]);
 export const positionPda = (vault: PublicKey, market: PublicKey) => pda([Buffer.from("position"), vault.toBuffer(), market.toBuffer()]);
+export const configPda = (vault: PublicKey, id: number | BN) => pda([Buffer.from("config"), vault.toBuffer(), u64le(id)]);
 export const ata = (mint: PublicKey, owner: PublicKey) => getAssociatedTokenAddressSync(mint, owner, true);
 
 // ── Types (decoded account shapes) ──────────────────────────────────────────
@@ -48,6 +49,7 @@ export type VaultAccount = Awaited<ReturnType<Program_["account"]["vault"]["fetc
 export type Proposal = { publicKey: PublicKey; account: Awaited<ReturnType<Program_["account"]["tradeProposal"]["fetch"]>> };
 export type Vote = { publicKey: PublicKey; account: Awaited<ReturnType<Program_["account"]["tradeApproval"]["fetch"]>> };
 export type Position = { publicKey: PublicKey; account: Awaited<ReturnType<Program_["account"]["marketPosition"]["fetch"]>> };
+export type ConfigProposal = { publicKey: PublicKey; account: Awaited<ReturnType<Program_["account"]["configProposal"]["fetch"]>> };
 
 export interface TreasurySnapshot {
   vault: PublicKey;
@@ -59,6 +61,7 @@ export interface TreasurySnapshot {
   reserved: bigint;
   available: bigint;
   proposals: Proposal[];
+  configProposals: ConfigProposal[];
   positions: Position[];
   /** Outcome-token balances of treasury-owned accounts, keyed by token account. */
   tokenBalances: Record<string, bigint>;
@@ -72,9 +75,10 @@ export async function loadTreasury(connection: Connection, vault: PublicKey): Pr
   const state = await program.account.vault.fetchNullable(vault);
   if (!state) return null;
   const vaultFilter = [{ memcmp: { offset: 8, bytes: vault.toBase58() } }];
-  const [bal, proposals, positions] = await Promise.all([
+  const [bal, proposals, configProposals, positions] = await Promise.all([
     connection.getTokenAccountBalance(state.usdcTokenAccount),
     program.account.tradeProposal.all(vaultFilter),
+    program.account.configProposal.all(vaultFilter),
     program.account.marketPosition.all(vaultFilter),
   ]);
   const tokenAccounts = positions.flatMap((p) => [p.account.treasuryYes, p.account.treasuryNo]);
@@ -89,6 +93,7 @@ export async function loadTreasury(connection: Connection, vault: PublicKey): Pr
     big(state.totalDeposited) + big(state.totalDivested) + big(state.totalRedeemed) - big(state.totalWithdrawn) - big(state.totalInvested);
   const reserved = big(state.reserved);
   proposals.sort((a, b) => b.account.proposalId.cmp(a.account.proposalId));
+  configProposals.sort((a, b) => b.account.proposalId.cmp(a.account.proposalId));
   return {
     vault,
     state,
@@ -97,6 +102,7 @@ export async function loadTreasury(connection: Connection, vault: PublicKey): Pr
     reserved,
     available: usdcBalance > reserved ? usdcBalance - reserved : 0n,
     proposals,
+    configProposals,
     positions,
     tokenBalances,
     fetchedAt: Date.now(),
@@ -280,4 +286,60 @@ export async function ixsSettle(program: Program_, caller: PublicKey, vault: Pub
       })
       .instruction(),
   ];
+}
+
+// ── Governed configuration changes ──────────────────────────────────────────
+
+/** Mirrors the program's ConfigChange enum (Anchor encoding). */
+export type ConfigChange =
+  | { addApprover: { 0: PublicKey } }
+  | { removeApprover: { 0: PublicKey } }
+  | { setApprovalThreshold: { 0: number } }
+  | { setPayoutThreshold: { 0: BN } }
+  | { setMaxTradeAmount: { 0: BN } };
+
+export const isGoverned = (s: VaultAccount) => s.approvalThreshold > 0;
+
+/**
+ * Same rule as `Vault::is_unilateral` on-chain: in bootstrap mode the authority
+ * may change anything alone; once governed, only tightening changes. The
+ * program enforces this; the UI only uses it to pick "Apply" vs "Propose".
+ */
+export function isUnilateral(s: VaultAccount, change: ConfigChange): boolean {
+  if (!isGoverned(s)) return true;
+  if ("addApprover" in change || "removeApprover" in change) return false;
+  if ("setApprovalThreshold" in change) return change.setApprovalThreshold[0] > s.approvalThreshold;
+  if ("setPayoutThreshold" in change) return change.setPayoutThreshold[0].lte(s.payoutThreshold);
+  return change.setMaxTradeAmount[0].lte(s.maxTradeAmount);
+}
+
+/** The direct (authority-only) instruction for a change. */
+export async function ixApplyDirect(program: Program_, authority: PublicKey, change: ConfigChange) {
+  if ("addApprover" in change) return ixAdmin(program, authority, "addApprover", change.addApprover[0]);
+  if ("removeApprover" in change) return ixAdmin(program, authority, "removeApprover", change.removeApprover[0]);
+  if ("setApprovalThreshold" in change) return ixAdmin(program, authority, "setApprovalThreshold", change.setApprovalThreshold[0]);
+  if ("setPayoutThreshold" in change) return ixAdmin(program, authority, "setPayoutThreshold", change.setPayoutThreshold[0]);
+  return ixAdmin(program, authority, "setMaxTradeAmount", change.setMaxTradeAmount[0]);
+}
+
+export async function ixCreateConfigProposal(program: Program_, proposer: PublicKey, vault: PublicKey, nextId: BN, change: ConfigChange, ttlSeconds: number) {
+  return program.methods
+    .createConfigProposal(change as any, new BN(ttlSeconds))
+    .accountsStrict({ proposer, vault, proposal: configPda(vault, nextId), systemProgram: SystemProgram.programId })
+    .instruction();
+}
+
+export async function ixVoteConfig(program: Program_, approver: PublicKey, vault: PublicKey, proposal: PublicKey, approve: boolean) {
+  return program.methods
+    .voteConfigProposal(approve)
+    .accountsStrict({ approver, vault, proposal, vote: votePda(proposal, approver), systemProgram: SystemProgram.programId })
+    .instruction();
+}
+
+export async function ixExecuteConfig(program: Program_, executor: PublicKey, vault: PublicKey, proposal: PublicKey) {
+  return program.methods.executeConfigProposal().accountsStrict({ executor, vault, proposal }).instruction();
+}
+
+export async function ixCloseConfig(program: Program_, caller: PublicKey, vault: PublicKey, proposal: PublicKey) {
+  return program.methods.closeConfigProposal().accountsStrict({ caller, vault, proposal }).instruction();
 }

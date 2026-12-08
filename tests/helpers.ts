@@ -227,6 +227,61 @@ export const streamPda = (vault: PublicKey, recipient: PublicKey) =>
   pda([Buffer.from("stream"), vault.toBuffer(), recipient.toBuffer()]);
 export const payoutPda = (vault: PublicKey, id: number | BN) =>
   pda([Buffer.from("pending-payout"), vault.toBuffer(), u64le(id)]);
+export const configPda = (vault: PublicKey, id: number | BN) =>
+  pda([Buffer.from("config"), vault.toBuffer(), u64le(id)]);
+
+// ── Governed configuration changes ──────────────────────────────────────────
+
+export type ConfigChangeArg =
+  | { addApprover: [PublicKey] }
+  | { removeApprover: [PublicKey] }
+  | { setApprovalThreshold: [number] }
+  | { setPayoutThreshold: [BN] }
+  | { setMaxTradeAmount: [BN] };
+
+/** Config-proposal lifecycle for one vault. */
+export function configGov(env: Env, vault: PublicKey) {
+  const propose = async (proposer: Keypair, change: ConfigChangeArg, ttl = 3600): Promise<PublicKey> => {
+    const id = env.fetch("vault", vault).proposalCount;
+    const proposal = configPda(vault, id);
+    const ix = await flowdren.methods
+      .createConfigProposal(change as any, new BN(ttl))
+      .accountsStrict({ proposer: proposer.publicKey, vault, proposal, systemProgram: SystemProgram.programId })
+      .instruction();
+    env.send([ix], [proposer]);
+    return proposal;
+  };
+  const vote = async (approver: Keypair, proposal: PublicKey, approve = true) => {
+    const ix = await flowdren.methods
+      .voteConfigProposal(approve)
+      .accountsStrict({
+        approver: approver.publicKey,
+        vault,
+        proposal,
+        vote: pda([Buffer.from("trade-vote"), proposal.toBuffer(), approver.publicKey.toBuffer()]),
+        systemProgram: SystemProgram.programId,
+      })
+      .instruction();
+    env.send([ix], [approver]);
+  };
+  const execute = async (executor: Keypair, proposal: PublicKey) => {
+    const ix = await flowdren.methods.executeConfigProposal().accountsStrict({ executor: executor.publicKey, vault, proposal }).instruction();
+    env.send([ix], [executor]);
+  };
+  const close = async (caller: Keypair, proposal: PublicKey) => {
+    const ix = await flowdren.methods.closeConfigProposal().accountsStrict({ caller: caller.publicKey, vault, proposal }).instruction();
+    env.send([ix], [caller]);
+  };
+  /** Propose, collect `voters`' approvals, execute. */
+  const pass = async (change: ConfigChangeArg, voters: Keypair[]) => {
+    const p = await propose(voters[0], change);
+    for (const v of voters) await vote(v, p);
+    await execute(voters[0], p);
+    return p;
+  };
+  const status = (proposal: PublicKey) => Object.keys(env.fetch("configProposal", proposal).status)[0];
+  return { propose, vote, execute, close, pass, status };
+}
 
 // ── PREDICT market helpers (real program, official IDL) ─────────────────────
 

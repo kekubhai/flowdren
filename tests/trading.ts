@@ -16,6 +16,7 @@ import {
   TOKEN_PROGRAM_ID,
   ASSOCIATED_TOKEN_PROGRAM_ID,
   USDC,
+  configGov,
   createPredictMarket,
 
   flowdren,
@@ -473,11 +474,12 @@ describe("flowdren: governed PREDICT trading (real PREDICT bytecode)", () => {
     it("changing approvers invalidates in-flight votes", async () => {
       const p = await t.propose(alice, market.market, { side: "yes", amount: USDC(5), minOutput: new BN(1) });
       await t.vote(alice, p);
-      await t.admin("addApprover", outsider.publicKey);
+      const gov = configGov(env, t.vault);
+      await gov.pass({ addApprover: [outsider.publicKey] }, [alice, bob]); // governance is on: approvers decide
       let msg = "";
       try { await t.vote(bob, p); } catch (e: any) { msg = e.message; }
       expect(msg).to.contain("StaleConfiguration");
-      await t.admin("removeApprover", outsider.publicKey);
+      await gov.pass({ removeApprover: [outsider.publicKey] }, [alice, bob]);
       // Version moved again; the proposal stays stale and must be re-proposed.
       try { await t.vote(bob, p); msg = ""; } catch (e: any) { msg = e.message; }
       expect(msg).to.contain("StaleConfiguration");
